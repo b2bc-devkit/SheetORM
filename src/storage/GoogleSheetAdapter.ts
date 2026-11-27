@@ -646,16 +646,23 @@ export class GoogleSheetAdapter implements ISheetAdapter {
     this.rawWriteA1(range, values);
   }
 
-  /** SpreadsheetApp write for an `A{r}:{COL}{r2}` range + values matrix. */
+  /**
+   * SpreadsheetApp write for a `{COL}{r}:{COL}{r2}` range + values matrix.
+   * Sparse writes (updateRowSparse) produce ranges anchored at columns other
+   * than A — e.g. `C8:C8` — so the start column is parsed from the range
+   * instead of being hardcoded to 1.
+   */
   private rawWriteA1(range: string, values: unknown[][]): void {
-    const m = /^A(\d+):[A-Z]+\d+$/.exec(range);
+    const m = /^([A-Z]+)(\d+):[A-Z]+\d+$/.exec(range);
     if (!m) throw new Error(`Cannot map range "${range}" to raw coordinates`);
+    const startRow = Number(m[2]);
+    const startCol = letterToCol(m[1]);
     this.rawSheet()
-      .getRange(Number(m[1]), 1, values.length, Math.max(1, values[0]?.length ?? 1))
+      .getRange(startRow, startCol, values.length, Math.max(1, values[0]?.length ?? 1))
       .setValues(values);
     markRawWrite();
     // setValues auto-expands the grid — keep the cached meta in step.
-    this.bumpMetaRows(Number(m[1]) + values.length - 1);
+    this.bumpMetaRows(startRow + values.length - 1);
   }
 
   /**
