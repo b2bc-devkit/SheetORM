@@ -521,7 +521,7 @@ export class GoogleSheetAdapter implements ISheetAdapter {
   setHeaders(headers: string[]): void {
     if (headers.length === 0) return;
     if (!this.apiWriteBatch([{ range: `A1:${colToLetter(headers.length)}1`, values: [headers] }])) {
-      this.rawSheet().getRange(1, 1, 1, headers.length).setValues([headers]);
+      this.setValuesRaw(this.rawSheet().getRange(1, 1, 1, headers.length), [headers]);
       markRawWrite();
     }
     this.knownHeaders = [...headers];
@@ -652,14 +652,30 @@ export class GoogleSheetAdapter implements ISheetAdapter {
    * than A — e.g. `C8:C8` — so the start column is parsed from the range
    * instead of being hardcoded to 1.
    */
+  /**
+   * SpreadsheetApp `setValues` auto-converts date-like strings (e.g. ISO dates
+   * such as "2026-11-30") into real date cells. Read back via the Sheets API
+   * (UNFORMATTED_VALUE + SERIAL_NUMBER), such cells surface as serial numbers
+   * instead of the original strings, silently corrupting string-typed ORM
+   * fields. Shield string cells with an explicit text number format before
+   * writing — one extra call per block, only on the (rare) SpreadsheetApp
+   * fallback path; the primary Sheets API path already writes RAW.
+   */
+  private setValuesRaw(range: GoogleAppsScript.Spreadsheet.Range, values: unknown[][]): void {
+    const formats = values.map((row) => row.map((cell) => (typeof cell === 'string' ? '@' : 'General')));
+    range.setNumberFormats(formats);
+    range.setValues(values);
+  }
+
   private rawWriteA1(range: string, values: unknown[][]): void {
     const m = /^([A-Z]+)(\d+):[A-Z]+\d+$/.exec(range);
     if (!m) throw new Error(`Cannot map range "${range}" to raw coordinates`);
     const startRow = Number(m[2]);
     const startCol = letterToCol(m[1]);
-    this.rawSheet()
-      .getRange(startRow, startCol, values.length, Math.max(1, values[0]?.length ?? 1))
-      .setValues(values);
+    this.setValuesRaw(
+      this.rawSheet().getRange(startRow, startCol, values.length, Math.max(1, values[0]?.length ?? 1)),
+      values,
+    );
     markRawWrite();
     // setValues auto-expands the grid — keep the cached meta in step.
     this.bumpMetaRows(startRow + values.length - 1);
@@ -896,7 +912,7 @@ export class GoogleSheetAdapter implements ISheetAdapter {
     const endRow = startRow + rows.length - 1;
     const range = `A${startRow}:${colToLetter(numCols)}${endRow}`;
     if (!this.apiWriteBatch([{ range, values: rows }])) {
-      this.rawSheet().getRange(startRow, 1, rows.length, numCols).setValues(rows);
+      this.setValuesRaw(this.rawSheet().getRange(startRow, 1, rows.length, numCols), rows);
       markRawWrite();
       this.bumpMetaRows(endRow);
     }
@@ -922,7 +938,7 @@ export class GoogleSheetAdapter implements ISheetAdapter {
     );
     const range = `A${sheetRow}:${colToLetter(numCols)}${sheetRow + rows.length - 1}`;
     if (!this.apiWriteBatch([{ range, values: rows }])) {
-      this.rawSheet().getRange(sheetRow, 1, rows.length, numCols).setValues(rows);
+      this.setValuesRaw(this.rawSheet().getRange(sheetRow, 1, rows.length, numCols), rows);
       markRawWrite();
       this.bumpMetaRows(sheetRow + rows.length - 1);
     }
@@ -942,7 +958,7 @@ export class GoogleSheetAdapter implements ISheetAdapter {
     SheetOrmLogger.log(`[Sheet:${this.getName()}] updateRow dataIdx=${rowIndex} sheetRow=${sheetRow}`);
     const range = `A${sheetRow}:${colToLetter(values.length)}${sheetRow}`;
     if (!this.apiWriteBatch([{ range, values: [values] }])) {
-      this.rawSheet().getRange(sheetRow, 1, 1, values.length).setValues([values]);
+      this.setValuesRaw(this.rawSheet().getRange(sheetRow, 1, 1, values.length), [values]);
       markRawWrite();
       this.bumpMetaRows(sheetRow);
     }
@@ -1000,9 +1016,7 @@ export class GoogleSheetAdapter implements ISheetAdapter {
         const m = /^A(\d+):[A-Z]+(\d+)$/.exec(r.range)!;
         const rowStart = Number(m[1]);
         const rowEnd = Number(m[2]);
-        this.rawSheet()
-          .getRange(rowStart, 1, rowEnd - rowStart + 1, r.values[0].length)
-          .setValues(r.values);
+        this.setValuesRaw(this.rawSheet().getRange(rowStart, 1, rowEnd - rowStart + 1, r.values[0].length), r.values);
         this.bumpMetaRows(rowEnd);
       }
       markRawWrite();
@@ -1191,7 +1205,11 @@ export class GoogleSheetAdapter implements ISheetAdapter {
     if (!this.apiWriteBatch(writes)) {
       // Raw fallback — one setValue per cell (sparse counts are small).
       const raw = this.rawSheet();
-      for (const [col, val] of cells) raw.getRange(sheetRow, col + 1).setValue(val);
+      for (const [col, val] of cells) {
+        const cellRange = raw.getRange(sheetRow, col + 1);
+        if (typeof val === 'string') cellRange.setNumberFormat('@');
+        cellRange.setValue(val);
+      }
       markRawWrite();
     }
     this.knownLastRow = Math.max(this.knownLastRow ?? 0, sheetRow);
@@ -1310,7 +1328,7 @@ export class GoogleSheetAdapter implements ISheetAdapter {
     // ── SpreadsheetApp fallback (3 separate calls) ──
     const sheet = this.rawSheet();
     if (rows.length > 0) {
-      sheet.getRange(2, 1, rows.length, newCols).setValues(rows);
+      this.setValuesRaw(sheet.getRange(2, 1, rows.length, newCols), rows);
       this.bumpMetaRows(rows.length + 1);
     }
     if (rows.length > 0 && newCols < lastCol) {
@@ -1379,7 +1397,7 @@ export class GoogleSheetAdapter implements ISheetAdapter {
     );
     const range = `A1:${colToLetter(numCols)}${allRows.length}`;
     if (!this.apiWriteBatch([{ range, values: allRows }])) {
-      this.rawSheet().getRange(1, 1, allRows.length, numCols).setValues(allRows);
+      this.setValuesRaw(this.rawSheet().getRange(1, 1, allRows.length, numCols), allRows);
       markRawWrite();
     }
     this.knownHeaders = [...headers];

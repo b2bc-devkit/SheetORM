@@ -31,6 +31,8 @@ function makeFakeSheet(writes: CapturedWrite[]) {
     getParent: () => ({ getId: () => "ss-test" }),
     getName: () => "T",
     getRange: (row: number, col: number, numRows?: number, numCols?: number) => ({
+      setNumberFormats: () => undefined,
+      setNumberFormat: () => undefined,
       setValues: (values: unknown[][]) => {
         writes.push({
           row,
