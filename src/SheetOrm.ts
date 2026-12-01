@@ -20,6 +20,10 @@ import { Record } from "./core/Record.js";
 import { Registry } from "./core/Registry.js";
 import { IndexStore } from "./index/IndexStore.js";
 import { Query } from "./query/Query.js";
+import { GoogleSpreadsheetAdapter } from "./storage/GoogleSpreadsheetAdapter.js";
+
+export { GoogleSpreadsheetAdapter };
+export type { SpreadsheetResolver } from "./storage/GoogleSpreadsheetAdapter.js";
 
 /**
  * Top-level namespace class that bundles every public SheetORM artifact.
@@ -38,4 +42,6 @@ export class SheetOrm {
   static readonly IndexStore = IndexStore;
   /** Singleton registry that tracks all registered entity classes. */
   static readonly Registry = Registry;
+  /** Production Google Sheets adapter — exposes the spreadsheet resolver hook. */
+  static readonly GoogleSpreadsheetAdapter = GoogleSpreadsheetAdapter;
 }

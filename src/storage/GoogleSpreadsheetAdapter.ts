@@ -56,10 +56,21 @@ interface SheetEntry {
 }
 
 /**
+ * Resolves the spreadsheet used by {@link GoogleSpreadsheetAdapter} when the
+ * constructor does not receive an explicit Spreadsheet object.
+ *
+ * Return `null`/`undefined` to fall back to the active spreadsheet.
+ */
+export type SpreadsheetResolver = () => GoogleAppsScript.Spreadsheet.Spreadsheet | null | undefined;
+
+/**
  * Production implementation of {@link ISpreadsheetAdapter} for Google Apps Script.
  * Each call that returns a sheet wraps it in a {@link GoogleSheetAdapter}.
  */
 export class GoogleSpreadsheetAdapter implements ISpreadsheetAdapter {
+  /** Process-wide spreadsheet resolver hook (null when unset). */
+  private static spreadsheetResolver: SpreadsheetResolver | null = null;
+
   /** The wrapped GAS Spreadsheet object. */
   private spreadsheet: GoogleAppsScript.Spreadsheet.Spreadsheet;
 
@@ -70,12 +81,26 @@ export class GoogleSpreadsheetAdapter implements ISpreadsheetAdapter {
   private spreadsheetId: string | null = null;
 
   /**
+   * Register a process-wide spreadsheet resolver hook.
+   *
+   * The hook is consulted only when a constructor call does not receive an
+   * explicit Spreadsheet object.  A `null`/`undefined` hook result falls back
+   * to `SpreadsheetApp.getActiveSpreadsheet()`.  Pass `null` (or omit the
+   * argument) to clear the hook.
+   */
+  static setSpreadsheetResolver(resolver?: SpreadsheetResolver | null): void {
+    GoogleSpreadsheetAdapter.spreadsheetResolver = resolver ?? null;
+    SheetOrmLogger.log(`[Spreadsheet] spreadsheet resolver ${resolver ? "registered" : "cleared"}`);
+  }
+
+  /**
    * @param spreadsheet - Optional explicit Spreadsheet object.
-   *                       Falls back to `SpreadsheetApp.getActiveSpreadsheet()`
-   *                       when omitted (the common GAS use-case).
+   *                       Falls back to the registered resolver and then to
+   *                       `SpreadsheetApp.getActiveSpreadsheet()` when omitted.
    */
   constructor(spreadsheet?: GoogleAppsScript.Spreadsheet.Spreadsheet) {
-    this.spreadsheet = spreadsheet ?? SpreadsheetApp.getActiveSpreadsheet();
+    this.spreadsheet =
+      spreadsheet ?? GoogleSpreadsheetAdapter.spreadsheetResolver?.() ?? SpreadsheetApp.getActiveSpreadsheet();
   }
 
   /** Spreadsheet ID, memoised (getId() itself costs an RPC). */
