@@ -1,5 +1,5 @@
 import { GasEntrypoints } from "../src/index";
-import { SheetOrm } from "../src/SheetOrm";
+import { GoogleSpreadsheetAdapter, SheetOrm } from "../src/SheetOrm";
 import { Decorators } from "../src/core/Decorators";
 import { Record } from "../src/core/Record";
 import { Registry } from "../src/core/Registry";
@@ -13,6 +13,7 @@ describe("SheetOrm", () => {
 		expect(SheetOrm.Decorators).toBe(Decorators);
 		expect(SheetOrm.IndexStore).toBe(IndexStore);
 		expect(SheetOrm.Registry).toBe(Registry);
+		expect(SheetOrm.GoogleSpreadsheetAdapter).toBe(GoogleSpreadsheetAdapter);
 	});
 });
 
