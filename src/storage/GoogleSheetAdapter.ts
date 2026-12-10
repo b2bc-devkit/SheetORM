@@ -275,6 +275,7 @@ export class GoogleSheetAdapter implements ISheetAdapter {
           rowCount: minRows,
           columnCount: 26,
           hidden: false,
+          sheetProtected: false,
         });
     }
     return true;

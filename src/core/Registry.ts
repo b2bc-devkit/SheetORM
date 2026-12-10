@@ -213,19 +213,24 @@ export class Registry {
       writeFingerprint(ssId, schema, created ? (sheet.getSheetId?.() ?? null) : sheetId);
     }
 
-    // Apply sheet protection when the sheet is newly created and the class opts in
-    if (created && ctor.isProtected()) {
+    // Enforce sheet protection whenever the class opts in — not only on
+    // creation.  The adapter methods are idempotent and answer the common
+    // "already compliant" case for free from the shared metadata cache, so
+    // a table whose creation-time enforcement failed (or whose sheet was
+    // created outside this path) self-heals on the next access instead of
+    // staying unprotected/unhidden forever.
+    if (ctor.isProtected()) {
       const editors = ctor.protectedFor();
       adapter.protectSheet(schema.tableName, editors);
       SheetOrmLogger.log(
-        `[Registry] ensureTable "${schema.tableName}" → protected (editors=${editors.length})`,
+        `[Registry] ensureTable "${schema.tableName}" → protection enforced (editors=${editors.length})`,
       );
     }
 
-    // Hide the sheet tab when the sheet is newly created and the class opts in
-    if (created && ctor.isHidden()) {
+    // Hide the sheet tab whenever the class opts in (same idempotent logic).
+    if (ctor.isHidden()) {
       adapter.hideSheet(schema.tableName);
-      SheetOrmLogger.log(`[Registry] ensureTable "${schema.tableName}" → hidden`);
+      SheetOrmLogger.log(`[Registry] ensureTable "${schema.tableName}" → hidden state enforced`);
     }
 
     // If no indexes are defined, skip index table creation

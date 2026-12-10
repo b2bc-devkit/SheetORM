@@ -3576,7 +3576,7 @@ const runtimeSuiteHandlers: RuntimeSuiteHandlers = {
         const protections = sheet!.getProtections(SpreadsheetApp.ProtectionType.SHEET);
         assertEqual(protections.length, 0, "unprotected sheet should have no protections");
       },
-      "does not re-protect sheet on subsequent saves": (ctx: RuntimeCaseContext) => {
+      "re-applies protection on subsequent saves when it was lost after creation": (ctx: RuntimeCaseContext) => {
         const adapter = ctx.state.getAdapter();
         const suffix = ctx.state.nextTableName("reprot");
         Registry.reset();
@@ -3606,12 +3606,56 @@ const runtimeSuiteHandlers: RuntimeSuiteHandlers = {
         const protsBefore = sheet!.getProtections(SpreadsheetApp.ProtectionType.SHEET);
         assertEqual(protsBefore.length, 1, "should have exactly one protection after first save");
 
+        // Simulate protection lost after creation, then a fresh execution.
+        for (const p of sheet!.getProtections(SpreadsheetApp.ProtectionType.SHEET)) {
+          p.remove();
+        }
+        assertEqual(sheet!.getProtections(SpreadsheetApp.ProtectionType.SHEET).length, 0, "protection removed");
+        Registry.getInstance().configure({ adapter });
+
         const item2 = new TrackedProtected();
         item2.value = "second";
         item2.save();
 
         const protsAfter = sheet!.getProtections(SpreadsheetApp.ProtectionType.SHEET);
-        assertEqual(protsAfter.length, 1, "should still have exactly one protection after second save");
+        assertEqual(protsAfter.length, 1, "protection should be re-applied by enforcement");
+      },
+      "re-hides sheet on subsequent saves when it was unhidden after creation": (ctx: RuntimeCaseContext) => {
+        const adapter = ctx.state.getAdapter();
+        const suffix = ctx.state.nextTableName("rehid2");
+        Registry.reset();
+        resetDecoratorCaches();
+        Registry.getInstance().configure({ adapter });
+
+        class ReHiddenLog extends BaseRecord {
+          static override get tableName() {
+            return `ReHid_${suffix}`;
+          }
+          static override isHidden(): boolean {
+            return true;
+          }
+          value: string;
+        }
+
+        const item1 = new ReHiddenLog();
+        item1.value = "first";
+        item1.save();
+
+        const spreadsheet = ctx.state.getSpreadsheet();
+        const sheet = spreadsheet.getSheetByName(`ReHid_${suffix}`);
+        assertTrue(sheet !== null, "sheet should exist");
+        assertTrue(sheet!.isSheetHidden(), "sheet should be hidden after first save");
+
+        // Simulate the sheet becoming visible again, then a fresh execution.
+        sheet!.showSheet();
+        assertTrue(!sheet!.isSheetHidden(), "sheet visible after manual unhide");
+        Registry.getInstance().configure({ adapter });
+
+        const item2 = new ReHiddenLog();
+        item2.value = "second";
+        item2.save();
+
+        assertTrue(sheet!.isSheetHidden(), "sheet should be re-hidden by enforcement");
       },
       "protects sheet with empty editors list": (ctx: RuntimeCaseContext) => {
         const adapter = ctx.state.getAdapter();

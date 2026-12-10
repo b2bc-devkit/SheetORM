@@ -92,7 +92,10 @@ export interface ISpreadsheetAdapter {
 
   /**
    * Protect a sheet tab and restrict editing to the given email addresses.
-   * No-op if the sheet does not exist.
+   * No-op if the sheet does not exist.  Idempotent: a sheet that already
+   * carries a whole-sheet protection is left untouched, so callers can
+   * enforce the invariant on every access without stacking duplicate
+   * protections.
    *
    * @param name    - The sheet tab name to protect.
    * @param editors - Email addresses allowed to edit the protected sheet.
@@ -102,7 +105,9 @@ export interface ISpreadsheetAdapter {
   /**
    * Hide a sheet tab from the bottom tab bar.
    * The sheet remains accessible from the "All sheets" menu.
-   * No-op if the sheet does not exist.
+   * No-op if the sheet does not exist.  Idempotent: hiding an already-hidden
+   * sheet short-circuits without a write RPC, so callers can enforce the
+   * invariant on every access.
    *
    * @param name - The sheet tab name to hide.
    */

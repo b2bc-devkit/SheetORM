@@ -1236,7 +1236,7 @@ describe("Record ActiveRecord API", () => {
       expect(protection).toBeUndefined();
     });
 
-    it("does not re-protect sheet on subsequent saves", () => {
+    it("re-applies protection on subsequent saves when it was lost after creation", () => {
       class TrackedProtected extends Record {
         value: string;
         static override isProtected(): boolean {
@@ -1254,15 +1254,23 @@ describe("Record ActiveRecord API", () => {
       // Verify protection was applied
       expect(adapter._getProtection("tbl_TrackedProtecteds")).toEqual(["admin@example.com"]);
 
-      // Clear protections from mock to detect any re-application
+      // Simulate protection lost after creation (creation-time enforcement
+      // failure, manual removal, sheet created outside the ORM path) — the
+      // invariant must self-heal on the next access instead of staying
+      // unprotected forever.
       adapter._clearProtections();
+
+      // Simulate a fresh GAS execution against the same spreadsheet:
+      // re-configuration clears the class maps, so the next access runs
+      // ensureTable again — exactly what a new production execution does.
+      Registry.getInstance().configure({ adapter });
 
       const item2 = new TrackedProtected();
       item2.value = "second";
       item2.save();
 
-      // Protection should NOT be re-applied (sheet already exists)
-      expect(adapter._getProtection("tbl_TrackedProtecteds")).toBeUndefined();
+      // Protection IS re-applied — enforcement is idempotent, not creation-only
+      expect(adapter._getProtection("tbl_TrackedProtecteds")).toEqual(["admin@example.com"]);
     });
 
     it("protects sheet with empty editors list", () => {
@@ -1332,6 +1340,35 @@ describe("Record ActiveRecord API", () => {
 
       // Sheet stays hidden (no re-hide call, but state unchanged)
       expect(adapter._isHidden("tbl_TrackedHiddens")).toBe(true);
+    });
+
+    it("re-hides sheet on subsequent saves when it was unhidden after creation", () => {
+      class ReHiddenLog extends Record {
+        entry: string;
+        static override isHidden(): boolean {
+          return true;
+        }
+      }
+
+      const log1 = new ReHiddenLog();
+      log1.entry = "first";
+      log1.save();
+
+      expect(adapter._isHidden("tbl_ReHiddenLogs")).toBe(true);
+
+      // Simulate the sheet becoming visible after creation (creation-time
+      // enforcement failure or manual unhiding) — the invariant must
+      // self-heal on the next access.
+      adapter._unhideSheet("tbl_ReHiddenLogs");
+
+      // Simulate a fresh GAS execution (see protection test above).
+      Registry.getInstance().configure({ adapter });
+
+      const log2 = new ReHiddenLog();
+      log2.entry = "second";
+      log2.save();
+
+      expect(adapter._isHidden("tbl_ReHiddenLogs")).toBe(true);
     });
   });
 });

@@ -508,6 +508,8 @@ export interface SheetMeta {
   rowCount: number;
   columnCount: number;
   hidden: boolean;
+  /** True when the sheet carries a whole-sheet protection (any editor set). */
+  sheetProtected: boolean;
 }
 
 const metaBySpreadsheet = new Map<string, Map<string, SheetMeta>>();
@@ -527,18 +529,22 @@ export function getSheetMeta(svc: SheetsService, spreadsheetId: string): Map<str
   if (cached) return cached;
   try {
     const meta = svc.Spreadsheets.get(spreadsheetId, {
-      fields: "sheets.properties(sheetId,title,hidden,gridProperties)",
+      fields: "sheets.properties(sheetId,title,hidden,gridProperties),sheets.protectedRanges(range)",
     });
     const map = new Map<string, SheetMeta>();
     for (const s of meta.sheets ?? []) {
       const p = s.properties;
       if (p && p.title !== undefined && p.sheetId !== undefined) {
+        // A protectedRange WITHOUT a GridRange covers the whole sheet —
+        // that is exactly what sheet-level Sheet.protect() creates.
+        const protectedRanges = (s as { protectedRanges?: Array<{ range?: unknown }> }).protectedRanges ?? [];
         map.set(p.title, {
           sheetId: p.sheetId,
           title: p.title,
           rowCount: p.gridProperties?.rowCount ?? 0,
           columnCount: p.gridProperties?.columnCount ?? 0,
           hidden: p.hidden === true,
+          sheetProtected: protectedRanges.some((pr) => pr.range === undefined),
         });
       }
     }

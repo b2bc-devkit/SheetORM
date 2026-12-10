@@ -235,6 +235,7 @@ export class GoogleSpreadsheetAdapter implements ISpreadsheetAdapter {
             rowCount: props.gridProperties?.rowCount ?? 1000,
             columnCount: props.gridProperties?.columnCount ?? 26,
             hidden: props.hidden === true,
+            sheetProtected: false,
           };
           registerSheetMeta(this.getId(), meta);
           // Fresh sheet → seed empty dimensions
@@ -293,6 +294,7 @@ export class GoogleSpreadsheetAdapter implements ISpreadsheetAdapter {
           rowCount: props.gridProperties?.rowCount ?? 1000,
           columnCount: props.gridProperties?.columnCount ?? 26,
           hidden: props.hidden === true,
+          sheetProtected: false,
         };
         registerSheetMeta(this.getId(), meta);
         const adapter = new GoogleSheetAdapter(
@@ -405,6 +407,7 @@ export class GoogleSpreadsheetAdapter implements ISpreadsheetAdapter {
         rowCount: grids[i].rowCount,
         columnCount: grids[i].columnCount,
         hidden: false,
+        sheetProtected: false,
       });
       // Seed full state — adapter needs zero RPCs for subsequent reads.
       const content: unknown[][] = [];
@@ -578,7 +581,7 @@ export class GoogleSpreadsheetAdapter implements ISpreadsheetAdapter {
     if (typeof UrlFetchApp === "undefined" || !readsReady()) return false;
     const results = parallelFetch([
       {
-        url: restMetaUrl(ssId, "sheets(properties(sheetId,title,hidden,gridProperties))"),
+        url: restMetaUrl(ssId, "sheets(properties(sheetId,title,hidden,gridProperties),protectedRanges(range))"),
       },
       {
         url:
@@ -598,6 +601,7 @@ export class GoogleSpreadsheetAdapter implements ISpreadsheetAdapter {
           hidden?: boolean;
           gridProperties?: { rowCount?: number; columnCount?: number };
         };
+        protectedRanges?: Array<{ range?: unknown }>;
       }>;
     } | null;
     if (metaRes) {
@@ -611,6 +615,7 @@ export class GoogleSpreadsheetAdapter implements ISpreadsheetAdapter {
             rowCount: p.gridProperties?.rowCount ?? 0,
             columnCount: p.gridProperties?.columnCount ?? 0,
             hidden: p.hidden === true,
+            sheetProtected: (s.protectedRanges ?? []).some((pr) => pr.range === undefined),
           });
         }
       }
@@ -714,6 +719,7 @@ export class GoogleSpreadsheetAdapter implements ISpreadsheetAdapter {
       rowCount: keeper.rowCount,
       columnCount: keeper.columnCount,
       hidden: false,
+      sheetProtected: false,
     });
     SheetOrmLogger.log(
       `[Spreadsheet] removeAllSheets via Sheets API → deleted ${sheets.length - 1}, kept "${keeper.title}"→"Sheet1"`,
@@ -752,12 +758,29 @@ export class GoogleSpreadsheetAdapter implements ISpreadsheetAdapter {
   protectSheet(name: string, editors: string[]): void {
     const sheet = this.rawSheetByName(name);
     if (!sheet) return;
+    // Idempotent: a sheet that already carries a whole-sheet protection is
+    // left untouched — re-protecting would stack duplicate protections.
+    // The shared metadata cache answers this for free in the common case;
+    // the raw scan is the degraded fallback when the Sheets service is down
+    // or the sheet is missing from the cache.
+    const metaEntry = this.meta()?.get(name);
+    const alreadyProtected =
+      metaEntry !== undefined
+        ? metaEntry.sheetProtected
+        : sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET).length > 0;
+    if (alreadyProtected) {
+      SheetOrmLogger.log(`[Spreadsheet] protectSheet("${name}") → already protected, skipped`);
+      return;
+    }
     SheetOrmLogger.log(`[Spreadsheet] protectSheet("${name}") → editors: [${editors.join(", ")}]`);
     const protection = sheet.protect().setDescription("Protected by SheetORM");
     protection.removeEditors(protection.getEditors());
     if (editors.length > 0) {
       protection.addEditors(editors);
     }
+    // Keep the shared cache in step so later enforcement passes stay free.
+    const cached = peekSheetMeta(this.getId())?.get(name);
+    if (cached) cached.sheetProtected = true;
   }
 
   /**
@@ -769,6 +792,11 @@ export class GoogleSpreadsheetAdapter implements ISpreadsheetAdapter {
   hideSheet(name: string): void {
     const svc = sheetsService("write");
     const meta = svc ? getSheetMeta(svc, this.getId()) : null;
+    // Idempotent: hiding an already-hidden sheet is a no-op — skip the RPC.
+    if (meta?.get(name)?.hidden === true) {
+      SheetOrmLogger.log(`[Spreadsheet] hideSheet("${name}") → already hidden, skipped`);
+      return;
+    }
     const sheetId = meta?.get(name)?.sheetId;
     if (svc && sheetId !== undefined) {
       try {

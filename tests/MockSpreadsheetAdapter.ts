@@ -103,4 +103,8 @@ export class MockSpreadsheetAdapter implements ISpreadsheetAdapter {
   _isHidden(name: string): boolean {
     return this.hiddenSheets.has(name);
   }
+
+  _unhideSheet(name: string): void {
+    this.hiddenSheets.delete(name);
+  }
 }
