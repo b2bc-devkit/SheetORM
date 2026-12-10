@@ -111,13 +111,11 @@ export class Registry {
    *
    * @param schema     - The table schema (name, fields, indexes).
    * @param indexStore - The shared IndexStore.
-   * @param ctor       - The Record subclass constructor (for protection config).
    * @returns The sheet adapter and whether it was freshly created.
    */
   private ensureTable(
     schema: TableSchema,
     indexStore: IndexStore,
-    ctor: RecordStatic,
   ): { sheet: ISheetAdapter; created: boolean } {
     const adapter = this.getAdapter();
     SheetOrmLogger.log(`[Registry] ensureTable "${schema.tableName}" (indexes=${schema.indexes.length})`);
@@ -213,26 +211,6 @@ export class Registry {
       writeFingerprint(ssId, schema, created ? (sheet.getSheetId?.() ?? null) : sheetId);
     }
 
-    // Enforce sheet protection whenever the class opts in — not only on
-    // creation.  The adapter methods are idempotent and answer the common
-    // "already compliant" case for free from the shared metadata cache, so
-    // a table whose creation-time enforcement failed (or whose sheet was
-    // created outside this path) self-heals on the next access instead of
-    // staying unprotected/unhidden forever.
-    if (ctor.isProtected()) {
-      const editors = ctor.protectedFor();
-      adapter.protectSheet(schema.tableName, editors);
-      SheetOrmLogger.log(
-        `[Registry] ensureTable "${schema.tableName}" → protection enforced (editors=${editors.length})`,
-      );
-    }
-
-    // Hide the sheet tab whenever the class opts in (same idempotent logic).
-    if (ctor.isHidden()) {
-      adapter.hideSheet(schema.tableName);
-      SheetOrmLogger.log(`[Registry] ensureTable "${schema.tableName}" → hidden state enforced`);
-    }
-
     // If no indexes are defined, skip index table creation
     if (schema.indexes.length === 0) return { sheet, created };
 
@@ -255,6 +233,37 @@ export class Registry {
     }
 
     return { sheet, created };
+  }
+
+  /**
+   * Enforce sheet protection and visibility after the repository is cached.
+   * `protectedFor()` is user code and may legitimately read the same table
+   * (or another protected table) through the ORM — for example when editor
+   * emails are themselves stored in a protected SheetORM table.  Running the
+   * hook only after `repos` contains the fully constructed repository makes
+   * such reads cache hits instead of recursive table initialisation.
+   *
+   * The adapter methods are idempotent and answer the common "already
+   * compliant" case for free from the shared metadata cache, so a table whose
+   * creation-time enforcement failed (or whose sheet was created outside this
+   * path) self-heals on the next access instead of staying unprotected or
+   * unhidden forever.
+   */
+  private enforceSheetProtectionAndVisibility(schema: TableSchema, ctor: RecordStatic): void {
+    const adapter = this.getAdapter();
+
+    if (ctor.isProtected()) {
+      const editors = ctor.protectedFor();
+      adapter.protectSheet(schema.tableName, editors);
+      SheetOrmLogger.log(
+        `[Registry] ensureRepository "${schema.tableName}" → protection enforced (editors=${editors.length})`,
+      );
+    }
+
+    if (ctor.isHidden()) {
+      adapter.hideSheet(schema.tableName);
+      SheetOrmLogger.log(`[Registry] ensureRepository "${schema.tableName}" → hidden state enforced`);
+    }
   }
 
   /**
@@ -316,7 +325,7 @@ export class Registry {
     };
 
     // Create the sheet tab (or get existing) and register indexes
-    const { sheet, created } = this.ensureTable(schema, indexStore, ctor);
+    const { sheet, created } = this.ensureTable(schema, indexStore);
 
     // Construct the repository with pre-resolved sheet and row-count hints:
     // - sheet:                 pre-resolved ISheetAdapter (avoids getSheetByName call)
@@ -333,7 +342,21 @@ export class Registry {
       false, // headers are always written eagerly in ensureTable
     );
 
-    this.repos.set(tableName, repo as unknown as SheetRepository<Entity>);
+    const cachedRepo = repo as unknown as SheetRepository<Entity>;
+    this.repos.set(tableName, cachedRepo);
+
+    try {
+      this.enforceSheetProtectionAndVisibility(schema, ctor);
+    } catch (error) {
+      // Do not poison the per-execution repository cache when enforcement
+      // fails — the next access must retry protection/hiding instead of
+      // silently treating the table as fully initialised.
+      if (this.repos.get(tableName) === cachedRepo) {
+        this.repos.delete(tableName);
+      }
+      throw error;
+    }
+
     return repo;
   }
 

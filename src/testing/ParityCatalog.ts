@@ -345,6 +345,8 @@ const PARITY_SUITES: ParitySuite[] = [
       "does not protect sheet when isProtected returns false",
       "re-applies protection on subsequent saves when it was lost after creation",
       "re-hides sheet on subsequent saves when it was unhidden after creation",
+      "supports protectedFor implementations that read the same protected table",
+      "retries protection enforcement when protectedFor throws during initialisation",
       "protects sheet with empty editors list",
       "hides sheet on first save when isHidden returns true",
       "does not hide sheet when isHidden returns false",

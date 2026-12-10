@@ -3657,6 +3657,85 @@ const runtimeSuiteHandlers: RuntimeSuiteHandlers = {
 
         assertTrue(sheet!.isSheetHidden(), "sheet should be re-hidden by enforcement");
       },
+      "supports protectedFor implementations that read the same protected table": (ctx: RuntimeCaseContext) => {
+        const adapter = ctx.state.getAdapter();
+        const suffix = ctx.state.nextTableName("selfprot");
+        const tableName = `SelfProt_${suffix}`;
+        Registry.reset();
+        resetDecoratorCaches();
+        Registry.getInstance().configure({ adapter });
+
+        class SelfProtectingAdmin extends BaseRecord {
+          static override get tableName() {
+            return tableName;
+          }
+          static override isProtected(): boolean {
+            return true;
+          }
+          static override protectedFor(): string[] {
+            return SelfProtectingAdmin.find()
+              .map((admin) => String(admin.email ?? "").trim().toLowerCase())
+              .filter(Boolean);
+          }
+          email: string;
+        }
+
+        adapter.insertSheetRaw(tableName).writeAllRowsWithHeaders(
+          ["__id", "__createdAt", "__updatedAt", "email"],
+          [["admin-1", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z", "Admin@Example.com"]],
+        );
+
+        const admins = SelfProtectingAdmin.find();
+        assertEqual(admins.length, 1, "seeded administrator should be readable");
+
+        const spreadsheet = ctx.state.getSpreadsheet();
+        const sheet = spreadsheet.getSheetByName(tableName);
+        assertTrue(sheet !== null, "self-protected sheet should exist");
+        const protections = sheet!.getProtections(SpreadsheetApp.ProtectionType.SHEET);
+        assertTrue(protections.length > 0, "self-protected sheet should have a protection");
+        const editors = protections[0].getEditors().map((editor) => editor.getEmail());
+        assertTrue(editors.includes("admin@example.com"), "seeded administrator should be an editor");
+      },
+      "retries protection enforcement when protectedFor throws during initialisation": (ctx: RuntimeCaseContext) => {
+        const adapter = ctx.state.getAdapter();
+        const suffix = ctx.state.nextTableName("flakyprot");
+        const tableName = `FlakyProt_${suffix}`;
+        Registry.reset();
+        resetDecoratorCaches();
+        Registry.getInstance().configure({ adapter });
+        let shouldThrow = true;
+
+        class FlakyProtected extends BaseRecord {
+          static override get tableName() {
+            return tableName;
+          }
+          static override isProtected(): boolean {
+            return true;
+          }
+          static override protectedFor(): string[] {
+            if (shouldThrow) throw new Error("editors unavailable");
+            return ["admin@example.com"];
+          }
+          value: string;
+        }
+
+        const first = new FlakyProtected();
+        first.value = "first";
+        assertThrows(() => first.save(), /editors unavailable/, "first save should fail in protectedFor");
+
+        shouldThrow = false;
+        const second = new FlakyProtected();
+        second.value = "second";
+        second.save();
+
+        const spreadsheet = ctx.state.getSpreadsheet();
+        const sheet = spreadsheet.getSheetByName(tableName);
+        assertTrue(sheet !== null, "retried protected sheet should exist");
+        const protections = sheet!.getProtections(SpreadsheetApp.ProtectionType.SHEET);
+        assertTrue(protections.length > 0, "protection should be retried and applied");
+        const editors = protections[0].getEditors().map((editor) => editor.getEmail());
+        assertTrue(editors.includes("admin@example.com"), "retry should apply configured editor");
+      },
       "protects sheet with empty editors list": (ctx: RuntimeCaseContext) => {
         const adapter = ctx.state.getAdapter();
         const suffix = ctx.state.nextTableName("locked");

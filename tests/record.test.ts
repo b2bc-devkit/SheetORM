@@ -1273,6 +1273,62 @@ describe("Record ActiveRecord API", () => {
       expect(adapter._getProtection("tbl_TrackedProtecteds")).toEqual(["admin@example.com"]);
     });
 
+    it("supports protectedFor implementations that read the same protected table", () => {
+      class SelfProtectingAdmin extends Record {
+        email: string;
+
+        static override isProtected(): boolean {
+          return true;
+        }
+
+        static override protectedFor(): string[] {
+          return SelfProtectingAdmin.find()
+            .map((admin) => String(admin.email ?? "").trim().toLowerCase())
+            .filter(Boolean);
+        }
+      }
+
+      adapter
+        .createSheet("tbl_SelfProtectingAdmins")
+        .writeAllRowsWithHeaders(
+          ["__id", "__createdAt", "__updatedAt", "email"],
+          [["admin-1", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z", "Admin@Example.com"]],
+        );
+
+      const admins = SelfProtectingAdmin.find();
+
+      expect(admins).toHaveLength(1);
+      expect(adapter._getProtection("tbl_SelfProtectingAdmins")).toEqual(["admin@example.com"]);
+    });
+
+    it("retries protection enforcement when protectedFor throws during initialisation", () => {
+      let shouldThrow = true;
+
+      class FlakyProtected extends Record {
+        value: string;
+
+        static override isProtected(): boolean {
+          return true;
+        }
+
+        static override protectedFor(): string[] {
+          if (shouldThrow) throw new Error("editors unavailable");
+          return ["admin@example.com"];
+        }
+      }
+
+      const first = new FlakyProtected();
+      first.value = "first";
+      expect(() => first.save()).toThrow("editors unavailable");
+
+      shouldThrow = false;
+      const second = new FlakyProtected();
+      second.value = "second";
+      second.save();
+
+      expect(adapter._getProtection("tbl_FlakyProtecteds")).toEqual(["admin@example.com"]);
+    });
+
     it("protects sheet with empty editors list", () => {
       class LockedSheet extends Record {
         data: string;
