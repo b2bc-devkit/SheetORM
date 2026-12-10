@@ -164,7 +164,7 @@
   },
   "overrides": {
     "zod": "^4.6.7",
-    "cross-spawn": "7.1.0"
+    "cross-spawn": "7.1.2"
   },
   "devDependencies": {
     "@b2bc-devkit/gas-class-entrypoints": "^1.0.3",
